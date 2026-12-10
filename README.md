@@ -8,39 +8,15 @@ can also import expenses that I write as plain text in Notion.
 
 ## What it does
 
-- **HTTP API**: a bearer token protects every endpoint. It listens on
-  `127.0.0.1:8001`:
-  - `GET /api/categories`: the categories, the shared-expense name and the
-    classifier hints from the config;
-  - `GET /api/expenses?year=&month=`: the summary of one month;
-  - `POST /api/expenses/prepare`: turns proposed expenses into EUR amounts, without
-    writing anything;
-  - `POST /api/expenses` and `POST /api/expenses/remove`: write or remove expenses.
-    A write waits for a file lock and answers `423` if it stays busy.
-- **Exchange rates**: amounts in other currencies are converted with the ECB
-  reference rate of the expense date, through Frankfurter. If that day has no rate,
-  the most recent one within seven days is used. Never a future rate. EUR amounts are
-  rounded to the nearest 0.05 EUR.
-- **Shared expenses**: a shared expense is split in half. Each half is rounded on its
-  own, so both shares are equal.
-- **Pluggable storage**: the `[storage]` section of the config chooses the backend.
-  Google Sheets is the only one today: one spreadsheet per year, one tab per month,
-  and a hidden tab with the import ledger. A new backend implements the store
-  protocol in `src/expenses/storage/base.py` and is registered in
-  `src/expenses/storage/__init__.py`.
-- **Notion import**: a systemd timer runs every 30 minutes. It reads the Notion pages
-  I list, where each line is an expense, classifies the new ones with the local
-  `claude` CLI on its subscription login, writes them to the ledger and marks each
-  line with ✅. A line is an amount at the end, after a day line:
+- **Expenses**: adds, removes and summarises what I spend, month by month.
+- **Currencies**: converts everything to EUR with the rate of the day.
+- **Shared expenses**: splits them in half and keeps track of the other share.
+- **Pluggable storage**: where the data lives is a config choice. Google Sheets
+  today, something else tomorrow.
+- **Import**: picks up the expenses I jot down in Notion.
 
-  ```text
-  9
-  Lunch 12
-  Taxi 8 B
-  ```
-
-  `B` at the end means a shared expense. A currency property on the page sets the
-  currency.
+It is a small local HTTP API: whatever talks to it, like my assistant, never
+needs to know how the data is stored.
 
 ## Running
 
