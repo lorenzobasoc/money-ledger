@@ -1,0 +1,20 @@
+[Unit]
+Description=Import Notion expenses into the money ledger
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=colf
+Group=colf
+WorkingDirectory=/opt/money-ledger
+EnvironmentFile=/etc/colf/money-ledger.env
+Environment=PYTHONPATH=/opt/money-ledger/src
+Environment=EXPENSES_CONFIG_PATH=/etc/colf/expenses.toml
+Environment=SYNC_STATE_PATH=/var/lib/colf/notion-sync.db
+Environment=SYNC_LOCK_PATH=/var/lib/colf/notion-sync.lock
+StateDirectory=colf
+UMask=0077
+ExecStart=/opt/money-ledger/.venv/bin/python -m expenses.notion_sync.run
+TimeoutStartSec=15min
+NoNewPrivileges=true

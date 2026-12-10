@@ -1,0 +1,18 @@
+# Copiare in config/expenses.toml (ignorato da git) e compilare.
+
+[categories]
+Food = "Food label"
+Other = "Other label"
+
+[sharing]
+person = "Alex"
+
+[classifier]
+hints = "Supermarket: Food. If unsure: Other."
+
+[storage]
+backend = "google-sheets"
+
+[storage.google-sheets]
+credentials_env = "GOOGLE_SERVICE_ACCOUNT_PATH"
+spreadsheets = { "2026" = "<spreadsheet id>" }
