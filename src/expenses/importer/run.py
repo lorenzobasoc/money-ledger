@@ -18,7 +18,7 @@ from ..service import money_text, sync_lock_path, write_lock
 from ..storage import build_store
 from .classify import classify
 from .journal import CONTINUITY_ERROR, Journal, check_continuity
-from .sources.notion import Notion, NotionSource
+from .sources import build_sources
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +103,7 @@ def alert_failure(flag: Path, reason: str, *, client=json_client):
 def _sync(dry_run: bool, state_path: Path) -> None:
     cfg = config.load()
     store = build_store(cfg)
-    notion = Notion.from_token(os.environ['NOTION_TOKEN'])
-    pages = [p.strip() for p in os.environ['NOTION_PAGE_IDS'].split(',') if p.strip()]
-    if not pages:
-        raise ValueError('NOTION_PAGE_IDS vuoto')
-    sources = [NotionSource(notion, page) for page in pages]
+    sources = build_sources(cfg)
     today = datetime.now(ZoneInfo(os.environ['SYNC_TIMEZONE'])).date()
     classifier = claude_classifier(cfg, os.environ.get('CLAUDE_BIN', 'claude'))
     with Journal(state_path, dry_run=dry_run) as journal:

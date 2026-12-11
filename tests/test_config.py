@@ -27,3 +27,21 @@ def test_load_without_argument_reads_env_path(tmp_path, monkeypatch):
     p.write_text('[categories]\nFood="x"\n[storage]\nbackend="google-sheets"\n')
     monkeypatch.setenv("EXPENSES_CONFIG_PATH", str(p))
     assert load().categories == {"Food": "x"}
+
+
+def test_sources_default_to_notion():
+    assert load(Path("config/expenses.example.toml")).sources == ["notion"]
+
+
+@pytest.mark.parametrize("section,expected", [('', ["notion"]), ('[sources]\nenabled=["x"]\n', ["x"])])
+def test_enabled_sources(tmp_path, section, expected):
+    p = tmp_path / "c.toml"
+    p.write_text('[categories]\nFood="x"\n[storage]\nbackend="google-sheets"\n' + section)
+    assert load(p).sources == expected
+
+
+def test_sources_must_be_a_list(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('[categories]\nFood="x"\n[storage]\nbackend="google-sheets"\n[sources]\nenabled="notion"\n')
+    with pytest.raises(ValueError, match="enabled"):
+        load(p)

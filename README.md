@@ -13,7 +13,7 @@ can also import expenses that I write as plain text in Notion.
 - **Shared expenses**: splits them in half and keeps track of the other share.
 - **Pluggable storage**: where the data lives is a config choice. Google Sheets
   today, something else tomorrow.
-- **Import**: picks up the expenses I jot down in Notion.
+- **Import**: periodically picks up expenses from external sources. Notion today.
 
 It is a small local HTTP API: whatever talks to it, like my assistant, never
 needs to know how the data is stored.

@@ -1,6 +1,6 @@
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "expenses.toml"
@@ -13,6 +13,7 @@ class Config:
     shared_with: str
     hints: str
     storage: dict
+    sources: list[str] = field(default_factory=lambda: ["notion"])
 
 
 def load(path: Path | None = None) -> Config:
@@ -22,9 +23,13 @@ def load(path: Path | None = None) -> Config:
     for section in REQUIRED_SECTIONS:
         if section not in data:
             raise ValueError(f"Sezione mancante nel file di configurazione: {section}")
+    sources = data.get("sources", {}).get("enabled", ["notion"])
+    if not isinstance(sources, list):
+        raise ValueError("[sources] enabled deve essere una lista")
     return Config(
         categories=data["categories"],
         shared_with=data.get("sharing", {}).get("person", ""),
         hints=data.get("classifier", {}).get("hints", ""),
         storage=data["storage"],
+        sources=sources,
     )
