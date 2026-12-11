@@ -72,7 +72,7 @@ Prova prima di attivare il timer, con l'ambiente del servizio:
 sudo -u colf bash -c 'set -a; . /etc/colf/money-ledger.env; set +a; \
   cd /opt/money-ledger && PYTHONPATH=src EXPENSES_CONFIG_PATH=/etc/colf/expenses.toml \
   SYNC_STATE_PATH=/var/lib/colf/notion-sync.db SYNC_LOCK_PATH=/var/lib/colf/notion-sync.lock \
-  .venv/bin/python -m expenses.notion_sync.run --dry-run'
+  .venv/bin/python -m expenses.importer.run --dry-run'
 ```
 
 Il dry-run legge Notion e il foglio e può consumare l'abbonamento Claude; non

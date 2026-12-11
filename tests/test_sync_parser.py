@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from expenses.notion_sync.model import SourceLine, parse_page
+from expenses.importer.sources.notion import SourceLine, parse_page
 
 
 def lines(text):
@@ -46,3 +46,10 @@ def test_currency_from_page_property_without_body_header():
 def test_body_header_cannot_override_currency_property():
     with pytest.raises(ValueError, match='valuta|Valuta'):
         parse_page('p', lines('Valuta: EUR\n9\nLunch 130'), today=date(2026, 11, 10), currency='USD')
+
+
+def test_source_id_is_stable_across_releases():
+    # Calcolato col codice precedente: se cambia, le spese già importate vengono reimportate.
+    result = parse_page('page', [SourceLine('block', 0, '9'), SourceLine('block', 1, 'Lunch 12,50 B')],
+                        today=date(2026, 11, 10), currency='EUR')
+    assert result[0].source_id == 'a9ab6613e7a31a57d1f939ad2526cb2941614131fa68fbd32170308a370ed5c5'

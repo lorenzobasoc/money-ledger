@@ -9,9 +9,10 @@ import pytest
 from expenses.conversion import Rate
 from expenses.config import Config
 from expenses.domain import Entry, Expense
-from expenses.notion_sync import run
-from expenses.notion_sync.model import SourceLine
-from expenses.notion_sync.run import Journal, check_continuity, claude_classifier, sync_page
+from expenses.importer import run
+from expenses.importer.journal import Journal, check_continuity
+from expenses.importer.run import claude_classifier, import_source
+from expenses.importer.sources.notion import NotionSource, SourceLine
 from expenses.service import sync_lock_path, write_lock
 from expenses.storage.memory import MemoryStore
 
@@ -60,11 +61,11 @@ def test_commit_then_tick_failure_retry_does_not_duplicate_and_month_is_pinned(t
     with Journal(tmp_path / 'sync.db') as journal:
         notion.fail_tick = True
         with pytest.raises(RuntimeError):
-            sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+            import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         assert store.writes == 1
         assert first_record(store)['personal_eur'] == '6.00'
         notion.fail_tick = False
-        sync_page('p', notion, journal, store, date(2026, 12, 1), classifier=lambda *args: pytest.fail('must not classify twice'))
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 12, 1), classifier=lambda *args: pytest.fail('must not classify twice'))
         assert store.writes == 1
         assert notion.text.endswith('✅')
         assert first_record(store)['date'] == '2026-11-09'
@@ -73,22 +74,22 @@ def test_commit_then_tick_failure_retry_does_not_duplicate_and_month_is_pinned(t
 def test_delete_imported_then_add_new_expense_and_currency(tmp_path):
     notion, store = Notion(), Store()
     with Journal(tmp_path / 'sync.db') as journal:
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         notion.text = 'Valuta: EUR'
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         notion.text = 'Valuta: EUR\n10\nCoffee 2'
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         assert store.writes == 2
         assert len(store.imports()) == 2
         notion.text = 'Valuta: EUR'
-        assert sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier) == []
+        assert import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier) == []
 
 
 def test_dry_run_has_no_external_writes_and_no_state_file(tmp_path):
     notion, store = Notion(), Store()
     path = tmp_path / 'sync.db'
     with Journal(path, dry_run=True) as journal:
-        preview = sync_page('p', notion, journal, store, date(2026, 11, 10), dry_run=True, classifier=classifier)
+        preview = import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), dry_run=True, classifier=classifier)
     assert preview[0]['shared_eur'] == '6.00'
     assert store.writes == 0
     assert not notion.text.endswith('✅')
@@ -99,7 +100,7 @@ def test_checked_lines_are_not_imported(tmp_path):
     notion, store = Notion(), Store()
     notion.text += ' ✅'
     with Journal(tmp_path / 'sync.db') as journal:
-        assert sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
+        assert import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
     assert store.writes == 0
 
 
@@ -108,10 +109,10 @@ def test_lost_journal_fails_closed_instead_of_duplicating(tmp_path):
     notion.fail_tick = True
     with Journal(tmp_path / 'original.db') as journal:
         with pytest.raises(RuntimeError):
-            sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+            import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
     with Journal(tmp_path / 'lost.db') as journal:
         with pytest.raises(ValueError, match='journal'):
-            sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+            import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
     assert store.writes == 1
 
 
@@ -119,22 +120,22 @@ def test_lost_journal_fails_closed_instead_of_duplicating(tmp_path):
 def test_edit_imported_expense_does_not_block_unchecked_expenses(tmp_path, edited):
     notion, store = Notion(), Store()
     with Journal(tmp_path / 'sync.db') as journal:
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         notion.text = f'Valuta: EUR\n9\n{edited}\nCoffee 2'
-        preview = sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        preview = import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         assert [r['description'] for r in preview] == (['Coffee'] if edited.endswith('✅') else ['Lunch', 'Coffee'])
         assert all(line.endswith('✅') for line in notion.text.split('\n')[2:])
         assert first_record(store)['amount'] == '12'
-        assert sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
+        assert import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
     assert store.writes == 2
 
 
 def test_removed_tick_is_restored_without_duplicate_import(tmp_path):
     notion, store = Notion(), Store()
     with Journal(tmp_path / 'sync.db') as journal:
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier)
         notion.text = 'Valuta: EUR\n9\nLunch 12 B'
-        assert sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
+        assert import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=lambda *args: pytest.fail()) == []
         assert notion.text.endswith('✅')
     assert store.writes == 1
 
@@ -158,7 +159,7 @@ def test_worker_uses_currency_select_without_text_header(tmp_path):
         assert currency == 'USD'
         return Rate('USD', day, day, Decimal('0.9'))
     with Journal(tmp_path / 'sync.db') as journal:
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=classifier, rate_getter=rate)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=classifier, rate_getter=rate)
     record = first_record(store)
     assert record['personal_eur'] == '5.40'
     assert record['shared_eur'] == '5.40'
@@ -172,7 +173,7 @@ def test_sync_passes_recent_store_entries_to_classifier(tmp_path):
         seen['examples'] = list(examples)
         return {e.source_id: 'Food label' for e in expenses}
     with Journal(tmp_path / 'sync.db') as journal:
-        sync_page('p', notion, journal, store, date(2026, 11, 10), classifier=spy)
+        import_source(NotionSource(notion, 'p'), journal, store, date(2026, 11, 10), classifier=spy)
     assert seen['examples'] == [Entry(date(2026, 11, 2), 'Pizza', 'Food label', Decimal('5.00'))]
 
 

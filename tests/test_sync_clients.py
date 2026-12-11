@@ -5,9 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from expenses.notion_sync.claude import classify
-from expenses.notion_sync.model import SourceLine, parse_page
-from expenses.notion_sync.notion import Notion
+from expenses.importer.classify import classify
+from expenses.importer.sources.notion import Notion, SourceLine, parse_page
 
 CATEGORIES = {"Food": "Food label", "Other": "Other label"}
 HINTS = "Regola di test: Pizza: Food."
@@ -69,7 +68,7 @@ def test_notion_pagination_keeps_block_order():
     client = Notion(request)
     result = parse_page('p', client.read_page('p'), today=date(2026, 11, 10))
     assert result[0].description == 'cena'
-    assert result[0].block_id == 'c'
+    assert result[0].ref == 'c'
 
 
 def test_currency_is_read_from_notion_select_property():

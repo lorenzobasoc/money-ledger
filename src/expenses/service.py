@@ -28,7 +28,7 @@ DEFAULT_SYNC_LOCK = "data/notion-sync.lock"
 
 
 def sync_lock_path() -> Path:
-    """Lock file shared by the API writes and the Notion sync: SYNC_LOCK_PATH, else the default."""
+    """Lock file shared by the API writes and the importer: SYNC_LOCK_PATH, else the default."""
     return Path(os.environ.get("SYNC_LOCK_PATH", DEFAULT_SYNC_LOCK)).expanduser()
 
 
@@ -97,7 +97,7 @@ def month_summary(data: Month) -> dict:
 
 @contextmanager
 def write_lock(path: Path, timeout: float = 60):
-    """Exclusive flock on the sync lock file, shared with the Notion sync. TimeoutError when busy."""
+    """Exclusive flock on the sync lock file, shared with the importer. TimeoutError when busy."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
@@ -108,6 +108,6 @@ def write_lock(path: Path, timeout: float = 60):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Sync Notion in corso, riprova tra poco") from None
+                    raise TimeoutError("Importazione in corso, riprova tra poco") from None
                 time.sleep(0.1)
         yield

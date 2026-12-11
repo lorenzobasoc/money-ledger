@@ -1,13 +1,11 @@
-"""Imports Notion text expenses into the expense store. Run: python -m expenses.notion_sync.run [--dry-run]."""
+"""Imports expenses from the sources into the expense store. Run: python -m expenses.importer.run [--dry-run]."""
 import argparse
-from contextlib import AbstractContextManager, ExitStack
+from contextlib import ExitStack
 from datetime import date, datetime
 import json
 import logging
 import os
 from pathlib import Path
-import sqlite3
-import uuid
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -16,78 +14,17 @@ from .. import config
 from ..config import Config
 from ..conversion import get_rate, split_eur
 from ..http import json_client
-from ..service import sync_lock_path, write_lock
+from ..service import money_text, sync_lock_path, write_lock
 from ..storage import build_store
-from .claude import classify
-from .model import parse_page
-from .notion import Notion
+from .classify import classify
+from .journal import CONTINUITY_ERROR, Journal, check_continuity
+from .sources.notion import Notion, NotionSource
 
 logger = logging.getLogger(__name__)
-CONTINUITY_ERROR = 'Continuità journal persa: ripristinare il database locale dal backup'
-
-
-class Journal(AbstractContextManager):
-    """Persist first observation/date and prepared values before any remote writes."""
-    def __init__(self, path, *, dry_run=False):
-        path = Path(path)
-        if dry_run:
-            self.db = sqlite3.connect(':memory:')
-            if path.exists():
-                with sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True) as source:
-                    source.backup(self.db)
-        else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self.db = sqlite3.connect(path)
-            os.chmod(path, 0o600)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute('''CREATE TABLE IF NOT EXISTS observed (
-            id TEXT PRIMARY KEY, page TEXT NOT NULL, source TEXT NOT NULL,
-            date TEXT NOT NULL, ignored INTEGER NOT NULL, active INTEGER NOT NULL,
-            prepared TEXT, block TEXT NOT NULL, marked INTEGER NOT NULL)''')
-        self.db.commit()
-
-    def __exit__(self, *args):
-        self.db.close()
-
-    def bind(self, page, expenses, today):
-        active = {row['source']: dict(row) for row in self.db.execute(
-            'SELECT * FROM observed WHERE page=? AND active=1', (page,))}
-        result = []
-        with self.db:
-            self.db.execute('UPDATE observed SET active=0 WHERE page=?', (page,))
-            for expense in expenses:
-                entry = active.get(expense.source_id)
-                if entry is None:
-                    day = today if expense.checked else expense.expense_date(today)
-                    entry = {'id': uuid.uuid4().hex, 'page': page, 'source': expense.source_id,
-                             'date': day.isoformat(), 'ignored': int(expense.checked), 'active': 1,
-                             'prepared': None, 'block': expense.block_id, 'marked': int(expense.checked)}
-                    self.db.execute('INSERT INTO observed VALUES (:id,:page,:source,:date,:ignored,:active,:prepared,:block,:marked)', entry)
-                else:
-                    self.db.execute('UPDATE observed SET active=1 WHERE id=?', (entry['id'],))
-                result.append((expense, entry))
-        return result
-
-    def ids(self):
-        return {row[0] for row in self.db.execute('SELECT id FROM observed')}
-
-    def mark(self, identifiers):
-        with self.db:
-            self.db.executemany('UPDATE observed SET marked=1 WHERE id=?', [(i,) for i in identifiers])
-
-    def prepared(self, identifier, record):
-        with self.db:
-            self.db.execute('UPDATE observed SET prepared=? WHERE id=?',
-                            (json.dumps(record, ensure_ascii=False), identifier))
-
-
-def check_continuity(journal, store):
-    if set(store.imports()) - journal.ids():
-        raise ValueError(CONTINUITY_ERROR)
 
 
 def claude_classifier(cfg: Config, binary: str):
-    """Classifier for sync_page: the store's examples carry labels, Claude gets the category keys."""
+    """Classifier for import_source: the store's examples carry labels, Claude gets the category keys."""
     keys = {label: key for key, label in cfg.categories.items()}
     def classifier(expenses, examples):
         sent = [{'description': e.description, 'category': keys[e.category]} for e in examples]
@@ -95,11 +32,9 @@ def claude_classifier(cfg: Config, binary: str):
     return classifier
 
 
-def sync_page(page_id, notion, journal, store, today, *, dry_run=False,
-              classifier, rate_getter=get_rate):
-    currency = notion.read_currency(page_id)
-    expenses = parse_page(page_id, notion.read_page(page_id), today=today, currency=currency)
-    bound = journal.bind(page_id, expenses, today)
+def import_source(source, journal, store, today, *, dry_run=False,
+                  classifier, rate_getter=get_rate):
+    bound = journal.bind(source.key, source.fetch(today), today)
     known = store.imports()
     if set(known) - journal.ids():
         raise ValueError(CONTINUITY_ERROR)
@@ -131,11 +66,11 @@ def sync_page(page_id, notion, journal, store, today, *, dry_run=False,
                 rates[key] = rate_getter(*key)
             rate = rates[key]
             personal, shared_eur = split_eur(expense.amount, rate, expense.shared)
-            record = {'id': entry['id'], 'page': page_id, 'source': expense.source_id,
+            record = {'id': entry['id'], 'page': source.key, 'source': expense.source_id,
                 'date': day.isoformat(), 'description': expense.description,
                 'amount': str(expense.amount), 'currency': expense.currency,
                 'shared': expense.shared, 'category': categories[expense.source_id],
-                'personal_eur': f'{personal:.2f}', 'shared_eur': f'{shared_eur:.2f}',
+                'personal_eur': money_text(personal), 'shared_eur': money_text(shared_eur),
                 'rate': str(rate.eur_per_unit), 'rate_date': rate.effective_date.isoformat()}
             journal.prepared(entry['id'], record)
         prepared.append(record)
@@ -145,9 +80,9 @@ def sync_page(page_id, notion, journal, store, today, *, dry_run=False,
     if prepared:
         store.add_imports(prepared)
     # A failed tick is recovered from the expense store on the next run.
-    notion.mark_imported(tick)
+    source.mark_imported(tick)
     journal.mark(entry['id'] for expense, entry in bound if expense in tick or expense.checked)
-    logger.info('Pagina %s: %d spese importate; %d tick da confermare', page_id, len(prepared), len(tick))
+    logger.info('Fonte %s: %d spese importate; %d tick da confermare', source.key, len(prepared), len(tick))
     return prepared
 
 
@@ -158,7 +93,7 @@ def alert_failure(flag: Path, reason: str, *, client=json_client):
         return
     try:
         client(f'https://api.telegram.org/bot{token}')('POST', '/sendMessage', {
-            'chat_id': chat, 'text': f'⚠️ Importazione spese da Notion ferma:\n{reason}'})
+            'chat_id': chat, 'text': f'⚠️ Importazione spese ferma:\n{reason}'})
         flag.touch()
     except Exception as error:
         # The URL carries the bot token: log the error type only.
@@ -172,19 +107,20 @@ def _sync(dry_run: bool, state_path: Path) -> None:
     pages = [p.strip() for p in os.environ['NOTION_PAGE_IDS'].split(',') if p.strip()]
     if not pages:
         raise ValueError('NOTION_PAGE_IDS vuoto')
+    sources = [NotionSource(notion, page) for page in pages]
     today = datetime.now(ZoneInfo(os.environ['SYNC_TIMEZONE'])).date()
     classifier = claude_classifier(cfg, os.environ.get('CLAUDE_BIN', 'claude'))
     with Journal(state_path, dry_run=dry_run) as journal:
         # Check the whole store before binding current rows: a lost journal must not re-import old months.
         check_continuity(journal, store)
-        for page in pages:
-            preview = sync_page(page, notion, journal, store, today, dry_run=dry_run, classifier=classifier)
+        for source in sources:
+            preview = import_source(source, journal, store, today, dry_run=dry_run, classifier=classifier)
             if dry_run:
                 print(json.dumps(preview, ensure_ascii=False, indent=2))
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Importa spese testuali Notion nel registro spese')
+    parser = argparse.ArgumentParser(description='Importa nel registro spese quelle delle fonti esterne')
     parser.add_argument('--dry-run', action='store_true', help='Anteprima senza scritture remote o journal persistente')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')

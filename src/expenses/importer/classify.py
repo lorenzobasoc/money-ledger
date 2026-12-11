@@ -1,10 +1,10 @@
-"""Classifies new Notion expenses with the local Claude Code CLI, on the subscription login only."""
+"""Classifies new expenses with the local Claude Code CLI, on the subscription login only."""
 import json
 import os
 import subprocess
 import tempfile
 
-from .model import SourceExpense
+from .sources.base import SourceExpense
 
 SYSTEM_PROMPT = (
     'Classifica ogni spesa usando una delle categorie consentite. '

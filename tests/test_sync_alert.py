@@ -1,4 +1,4 @@
-from expenses.notion_sync import run
+from expenses.importer import run
 
 
 def test_alert_once_per_failure_streak(tmp_path, monkeypatch):
