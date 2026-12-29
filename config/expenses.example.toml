@@ -8,7 +8,19 @@ Other = "Other label"
 person = "Alex"
 
 [classifier]
+use = "claude"                  # uno dei profili [classifier.*] qui sotto
 hints = "Supermarket: Food. If unsure: Other."
+
+[classifier.claude]             # CLI Claude Code, sul login con abbonamento (niente API a consumo)
+provider = "claude-cli"
+model = "claude-haiku-5-5"
+# binary = "claude"             # oppure la variabile d'ambiente CLAUDE_BIN
+
+[classifier.mistral]            # API Mistral; serve MISTRAL_API_KEY nell'ambiente
+provider = "api"
+base_url = "https://api.mistral.ai/v1"
+model = "mistral-medium-latest"
+api_key_env = "MISTRAL_API_KEY"
 
 # Fonti da cui importare periodicamente.
 [sources]

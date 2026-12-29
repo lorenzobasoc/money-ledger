@@ -42,9 +42,13 @@ singola metà: quota personale e quota condivisa sono uguali.
 2. Condividere il foglio Google con il service account come editor. Configurare
    gli ID dei fogli per anno in `[storage.google-sheets]` (vedi
    `config/expenses.example.toml`); i tab mensili devono esistere.
-3. La classificazione usa la CLI `claude` con l'abbonamento: installare Claude Code,
-   eseguire `claude auth login` come utente di servizio e controllare che
-   `claude auth status` riporti `authMethod: claude.ai`. Non copiare token a mano.
+3. La classificazione usa un fornitore LLM scelto con `use` in `[classifier]`
+   (profili `[classifier.*]` in `config/expenses.example.toml`):
+   - `claude` (predefinito): la CLI `claude` con l'abbonamento. Installare Claude
+     Code, eseguire `claude auth login` come utente di servizio e controllare che
+     `claude auth status` riporti `authMethod: claude.ai`. Non copiare token a mano.
+   - `mistral`: l'API Mistral (`base_url` https://api.mistral.ai/v1), con la key
+     in `MISTRAL_API_KEY` nell'ambiente del servizio.
 
 ## Installazione sul server
 
@@ -75,8 +79,9 @@ sudo -u colf bash -c 'set -a; . /etc/colf/money-ledger.env; set +a; \
   .venv/bin/python -m expenses.importer.run --dry-run'
 ```
 
-Il dry-run legge Notion e il foglio e può consumare l'abbonamento Claude; non
-scrive né nel registro né nel journal (crea solo il file di lock).
+Il dry-run legge Notion e il foglio e può consumare il fornitore LLM configurato
+(abbonamento Claude o credito API); non scrive né nel registro né nel journal
+(crea solo il file di lock).
 
 L'importazione reale non si lancia mai a mano senza `--dry-run`: si usa
 `sudo systemctl start money-ledger-sync.service`, che esegue l'unit con lo stesso
@@ -107,7 +112,7 @@ uv sync
 uv run pytest
 ```
 
-I test non usano rete: Notion, Google, Frankfurter e Claude sono sostituiti da
+I test non usano rete: Notion, Google, Frankfurter e i fornitori LLM sono sostituiti da
 fake, e lo storage da `MemoryStore`.
 
 ## Ripristino e limiti

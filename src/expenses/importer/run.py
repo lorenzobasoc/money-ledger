@@ -15,6 +15,7 @@ from ..config import Config
 from ..conversion import get_rate, split_eur
 from ..http import json_client
 from ..service import money_text, sync_lock_path, write_lock
+from ..llm import build_provider
 from ..storage import build_store
 from .classify import classify
 from .journal import CONTINUITY_ERROR, Journal, check_continuity
@@ -23,12 +24,13 @@ from .sources import build_sources
 logger = logging.getLogger(__name__)
 
 
-def claude_classifier(cfg: Config, binary: str):
-    """Classifier for import_source: the store's examples carry labels, Claude gets the category keys."""
+def build_classifier(cfg: Config):
+    """Classifier for import_source: the store's examples carry labels, the LLM gets the category keys."""
     keys = {label: key for key, label in cfg.categories.items()}
+    provider = build_provider(cfg.classifier)
     def classifier(expenses, examples):
         sent = [{'description': e.description, 'category': keys[e.category]} for e in examples]
-        return classify(expenses, sent, cfg.categories, cfg.hints, binary=binary)
+        return classify(expenses, sent, cfg.categories, cfg.hints, provider=provider)
     return classifier
 
 
@@ -105,7 +107,7 @@ def _sync(dry_run: bool, state_path: Path) -> None:
     store = build_store(cfg)
     sources = build_sources(cfg)
     today = datetime.now(ZoneInfo(os.environ['SYNC_TIMEZONE'])).date()
-    classifier = claude_classifier(cfg, os.environ.get('CLAUDE_BIN', 'claude'))
+    classifier = build_classifier(cfg)
     with Journal(state_path, dry_run=dry_run) as journal:
         # Check the whole store before binding current rows: a lost journal must not re-import old months.
         check_continuity(journal, store)

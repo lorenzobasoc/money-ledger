@@ -14,6 +14,7 @@ class Config:
     hints: str
     storage: dict
     sources: list[str] = field(default_factory=lambda: ["notion"])
+    classifier: dict = field(default_factory=dict)  # profilo [classifier] attivo, senza hints
 
 
 def load(path: Path | None = None) -> Config:
@@ -26,10 +27,18 @@ def load(path: Path | None = None) -> Config:
     sources = data.get("sources", {}).get("enabled", ["notion"])
     if not isinstance(sources, list):
         raise ValueError("[sources] enabled deve essere una lista")
+    classifier = dict(data.get("classifier", {}))
+    profiles = {k: classifier.pop(k) for k, v in list(classifier.items()) if isinstance(v, dict)}
+    if use := classifier.pop("use", None):
+        if use not in profiles:
+            raise ValueError(f"profilo del classificatore sconosciuto {use!r}; disponibili: {', '.join(profiles)}")
+        classifier |= profiles[use]
+    hints = classifier.pop("hints", "")
     return Config(
         categories=data["categories"],
         shared_with=data.get("sharing", {}).get("person", ""),
-        hints=data.get("classifier", {}).get("hints", ""),
+        hints=hints,
         storage=data["storage"],
         sources=sources,
+        classifier=classifier,
     )

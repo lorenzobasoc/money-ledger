@@ -11,7 +11,7 @@ from expenses.config import Config
 from expenses.domain import Entry, Expense
 from expenses.importer import run
 from expenses.importer.journal import Journal, check_continuity
-from expenses.importer.run import claude_classifier, import_source
+from expenses.importer.run import build_classifier, import_source
 from expenses.importer.sources.notion import NotionSource, SourceLine
 from expenses.service import sync_lock_path, write_lock
 from expenses.storage.memory import MemoryStore
@@ -177,17 +177,23 @@ def test_sync_passes_recent_store_entries_to_classifier(tmp_path):
     assert seen['examples'] == [Entry(date(2026, 11, 2), 'Pizza', 'Food label', Decimal('5.00'))]
 
 
-def test_claude_classifier_sends_category_keys_and_hints(monkeypatch):
-    cfg = Config(CATEGORIES, 'Alex', HINTS, {})
+def test_build_classifier_sends_category_keys_and_hints(monkeypatch):
+    settings = {'provider': 'api', 'base_url': 'https://api.mistral.ai/v1', 'model': 'm'}
+    cfg = Config(CATEGORIES, 'Alex', HINTS, {}, classifier=settings)
     calls = {}
-    def fake_classify(expenses, examples, categories, hints, *, binary):
-        calls.update(examples=examples, categories=categories, hints=hints, binary=binary)
+    provider = object()
+    def fake_build_provider(received):
+        calls['settings'] = received
+        return provider
+    def fake_classify(expenses, examples, categories, hints, *, provider):
+        calls.update(examples=examples, categories=categories, hints=hints, provider=provider)
         return {}
+    monkeypatch.setattr(run, 'build_provider', fake_build_provider)
     monkeypatch.setattr(run, 'classify', fake_classify)
     examples = [Entry(date(2026, 11, 2), 'Pizza', 'Food label', Decimal('5.00'))]
-    claude_classifier(cfg, 'claude-bin')([], examples)
-    assert calls == {'examples': [{'description': 'Pizza', 'category': 'Food'}], 'categories': CATEGORIES,
-                     'hints': HINTS, 'binary': 'claude-bin'}
+    build_classifier(cfg)([], examples)
+    assert calls == {'settings': settings, 'examples': [{'description': 'Pizza', 'category': 'Food'}],
+                     'categories': CATEGORIES, 'hints': HINTS, 'provider': provider}
 
 
 def test_sync_lock_path_default_is_shared_with_api(monkeypatch):

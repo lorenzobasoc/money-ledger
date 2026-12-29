@@ -41,7 +41,7 @@ The installation on a server, the Notion setup and the recovery steps are in
 uv run pytest
 ```
 
-Tests do not touch the network: Notion, Google, Frankfurter and Claude are replaced
+Tests do not touch the network: Notion, Google, Frankfurter and the LLM providers are replaced
 by fakes, and the storage by an in-memory store.
 
 ---
